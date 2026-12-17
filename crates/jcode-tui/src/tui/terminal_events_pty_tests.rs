@@ -18,17 +18,37 @@ async fn next_event(events: &mut EventStream) -> Event {
 
 #[test]
 fn pty_child() {
-    if std::env::var_os("JCODE_TEST_THEME_PTY").is_none() {
+    let Some(scenario) = std::env::var("JCODE_TEST_THEME_PTY").ok() else {
         return;
-    }
+    };
+    let buffered = scenario == "buffered";
     crossterm::terminal::enable_raw_mode().unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     runtime.block_on(async {
-        jcode_tui_style::set_theme_mode(ThemeMode::Dark);
+        if buffered {
+            jcode_tui_style::set_theme_mode(ThemeMode::Dark);
+            // Simulate a reply queued during app setup. Synchronize on input
+            // readiness instead of sleeping or consuming the first event.
+            assert!(crossterm::event::poll(Duration::from_secs(5)).unwrap());
+        }
         let mut events = EventStream::new();
+        if buffered {
+            assert_eq!(jcode_tui_style::theme_mode(), ThemeMode::Light);
+        }
+        assert_eq!(
+            next_event(&mut events).await,
+            Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('v'),
+                KeyModifiers::CONTROL
+            ))
+        );
+        if buffered {
+            assert_eq!(next_event(&mut events).await, Event::Paste("early".into()));
+            return;
+        }
         assert!(matches!(
             next_event(&mut events).await,
             Event::Resize(80, 24)
@@ -60,6 +80,16 @@ fn pty_child() {
 
 #[test]
 fn live_queries_and_fragmented_color_replies_work_through_crossterm() {
+    run_theme_pty("fragmented");
+}
+
+#[test]
+fn buffered_theme_reply_sets_first_frame_and_preserves_paste() {
+    run_theme_pty("buffered");
+}
+
+fn run_theme_pty(scenario: &str) {
+    let home = tempfile::TempDir::new().expect("tempdir");
     let mut master = -1;
     let mut slave = -1;
     // libc declares openpty's termios and winsize parameters as `*mut` on
@@ -93,7 +123,8 @@ fn live_queries_and_fragmented_color_replies_work_through_crossterm() {
             "tui::terminal_events::pty_tests::pty_child",
             "--nocapture",
         ])
-        .env("JCODE_TEST_THEME_PTY", "1")
+        .env("JCODE_TEST_THEME_PTY", scenario)
+        .env("JCODE_HOME", home.path())
         .env("JCODE_THEME", "auto")
         .env("TERM", "xterm-256color")
         .stdin(Stdio::from(slave.try_clone().unwrap()))
@@ -144,10 +175,15 @@ fn live_queries_and_fragmented_color_replies_work_through_crossterm() {
             .count();
         if seen > query_count {
             query_count = seen;
-            if seen == 1 {
-                // Split every byte, including immediately after ESC. This
-                // exercises crossterm's bare-Escape fallback on SSH fragments.
-                for byte in b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\x" {
+            if scenario == "buffered" {
+                master
+                    .write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x07\x16\x1b[200~early\x1b[201~")
+                    .unwrap();
+            } else if seen == 1 {
+                // Send Ctrl+V first, then split the reply at every byte,
+                // including after ESC, to exercise crossterm's bare-Escape
+                // fallback on SSH fragments.
+                for byte in b"\x16\x1b]11;rgb:ffff/ffff/ffff\x1b\\x" {
                     master.write_all(&[*byte]).unwrap();
                     master.flush().unwrap();
                     std::thread::sleep(Duration::from_millis(20));
@@ -165,5 +201,9 @@ fn live_queries_and_fragmented_color_replies_work_through_crossterm() {
         "PTY child failed: {}",
         String::from_utf8_lossy(&output)
     );
-    assert!(query_count >= 2, "periodic query was not emitted");
+    if scenario == "buffered" {
+        assert_eq!(query_count, 1);
+    } else {
+        assert!(query_count >= 2, "periodic query was not emitted");
+    }
 }
