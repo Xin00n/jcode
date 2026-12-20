@@ -15,10 +15,60 @@ fn sync_output_style_from_config() {
     crate::output_style::set_emoji_enabled(crate::config::config().display.emoji);
 }
 
+fn temporary_server_from_env() -> bool {
+    // Mirrors jcode-app-core's temporary-server policy without widening its
+    // public surface just to size a runtime.
+    let truthy = |value: &str| matches!(value, "1" | "true" | "yes" | "on");
+    std::env::var("JCODE_TEMP_SERVER")
+        .map(|value| truthy(&value))
+        .unwrap_or(false)
+        || std::env::var("JCODE_SERVER_SCOPE")
+            .map(|value| value.eq_ignore_ascii_case("temporary"))
+            .unwrap_or(false)
+}
+
+fn runtime_worker_threads(args: &Args) -> Option<usize> {
+    // A terminal renders the UI on block_on and delegates turns to the daemon.
+    // Don't allocate a machine's worth of worker queues and thread stacks per
+    // window. Shared servers and explicit Tokio sizing stay independent.
+    if args.ssh.is_some() || std::env::var_os("TOKIO_WORKER_THREADS").is_some() {
+        return None;
+    }
+    match &args.command {
+        None | Some(Command::SelfDev { build: false }) => {}
+        Some(Command::Serve {
+            temporary_server, ..
+        }) if *temporary_server || temporary_server_from_env() => {}
+        _ => return None,
+    }
+    Some(
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4),
+    )
+}
+
+/// Parse once before creating workers. Global options may precede `serve`,
+/// and clients can inherit a daemon's environment without being servers.
+pub fn run_with_runtime() -> Result<()> {
+    let args = Args::parse();
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if let Some(workers) = runtime_worker_threads(&args) {
+        builder.worker_threads(workers);
+    }
+    builder.enable_all().build()?.block_on(run_with_args(args))
+}
+
+/// Entry point for callers that already own a Tokio runtime.
 pub async fn run() -> Result<()> {
     // Parse once, before startup side effects. Invalid arguments and --help
     // must not harden credential files or create configuration/telemetry state.
     let args = Args::parse();
+    run_with_args(args).await
+}
+
+/// Run with arguments parsed by the caller's runtime bootstrap.
+pub async fn run_with_args(args: Args) -> Result<()> {
     // Data belongs to the executable, not to the application/TUI dependency
     // chain. Every entrypoint using this startup path gets version-matched docs.
     crate::register_bundled_docs();
@@ -545,7 +595,124 @@ mod tests {
     use clap::Parser;
 
     fn parse_args(argv: &[&str]) -> Args {
-        Args::parse_from(argv)
+        // The debug clap parser outgrows the default libtest thread stack.
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn_scoped(scope, || Args::parse_from(argv))
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+    }
+
+    struct EnvVarGuard {
+        key: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVarGuard {
+        fn set(key: &'static str, value: &str) -> Self {
+            let previous = std::env::var_os(key);
+            // SAFETY: tests hold `lock_test_env` for the duration of the guard.
+            unsafe { std::env::set_var(key, value) };
+            Self { key, previous }
+        }
+
+        fn remove(key: &'static str) -> Self {
+            let previous = std::env::var_os(key);
+            // SAFETY: tests hold `lock_test_env` for the duration of the guard.
+            unsafe { std::env::remove_var(key) };
+            Self { key, previous }
+        }
+    }
+
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                // SAFETY: tests hold `lock_test_env` for the duration of the guard.
+                Some(value) => unsafe { std::env::set_var(self.key, value) },
+                // SAFETY: tests hold `lock_test_env` for the duration of the guard.
+                None => unsafe { std::env::remove_var(self.key) },
+            }
+        }
+    }
+
+    #[test]
+    fn private_server_runtime_bounds_spawn_and_reload_but_respects_tokio() {
+        let _lock = storage::lock_test_env();
+        let _threads = EnvVarGuard::remove("TOKIO_WORKER_THREADS");
+        let _temp = EnvVarGuard::remove("JCODE_TEMP_SERVER");
+        let _scope = EnvVarGuard::remove("JCODE_SERVER_SCOPE");
+        let spawn = parse_args(&[
+            "jcode",
+            "--provider",
+            "auto",
+            "--model",
+            "test",
+            "serve",
+            "--temporary-server",
+            "--owner-pid",
+            "42",
+        ]);
+        let reload = parse_args(&[
+            "jcode",
+            "serve",
+            "--socket",
+            "private.sock",
+            "--temporary-server",
+            "--owner-pid",
+            "42",
+        ]);
+        let workers = runtime_worker_threads(&spawn).unwrap();
+        assert!((1..=4).contains(&workers));
+        assert_eq!(
+            workers,
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+        );
+        assert_eq!(runtime_worker_threads(&reload), Some(workers));
+
+        let _override = EnvVarGuard::set("TOKIO_WORKER_THREADS", "12");
+        assert_eq!(runtime_worker_threads(&spawn), None);
+    }
+
+    #[test]
+    fn interactive_runtime_bounds_each_window_but_respects_explicit_sizing() {
+        let _lock = storage::lock_test_env();
+        let _threads = EnvVarGuard::remove("TOKIO_WORKER_THREADS");
+        for argv in [
+            &["jcode"][..],
+            &["jcode", "--socket", "bench.sock"],
+            &["jcode", "self-dev"],
+        ] {
+            let args = parse_args(argv);
+            assert!(matches!(runtime_worker_threads(&args), Some(1..=4)));
+            let _override = EnvVarGuard::set("TOKIO_WORKER_THREADS", "12");
+            assert_eq!(runtime_worker_threads(&args), None);
+        }
+    }
+
+    #[test]
+    fn shared_servers_and_non_ui_commands_keep_tokio_defaults() {
+        let _lock = storage::lock_test_env();
+        let _threads = EnvVarGuard::remove("TOKIO_WORKER_THREADS");
+        let _temp = EnvVarGuard::remove("JCODE_TEMP_SERVER");
+        let _scope = EnvVarGuard::remove("JCODE_SERVER_SCOPE");
+        let shared = parse_args(&["jcode", "serve", "--socket", "custom.sock"]);
+        assert_eq!(runtime_worker_threads(&shared), None);
+
+        let _temporary = EnvVarGuard::set("JCODE_TEMP_SERVER", "1");
+        assert!(runtime_worker_threads(&shared).is_some());
+        for argv in [
+            &["jcode", "--ssh", "remote"][..],
+            &["jcode", "self-dev", "--build"],
+            &["jcode", "run", "--", "--temporary-server"],
+            &["jcode", "--ssh", "remote", "serve"],
+            #[cfg(unix)]
+            &["jcode", "api-bridge"],
+        ] {
+            assert_eq!(runtime_worker_threads(&parse_args(argv)), None, "{argv:?}");
+        }
     }
 
     #[test]

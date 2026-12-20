@@ -29,7 +29,9 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     if args.ssh.is_some() {
         // A remote session ID and working directory belong to the remote host.
         // Do not run local resume lookup, provider bootstrap, or self-dev setup.
-        return super::ssh::run(args).await;
+        // Keep the large SSH, replay and ambient UI futures out of the
+        // dispatcher frame retained by every terminal and daemon.
+        return Box::pin(super::ssh::run(args)).await;
     }
     // Import is a narrow stdin-only credential operation. Do not trigger config
     // migrations, provider discovery, or unrelated credential imports first.
@@ -438,7 +440,10 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             } => commands::run_session_rename_command(&session, name.as_deref(), clear, json)?,
         },
         Some(Command::Ambient(subcmd)) => {
-            commands::run_ambient_command(map_ambient_subcommand(subcmd)).await?;
+            Box::pin(commands::run_ambient_command(map_ambient_subcommand(
+                subcmd,
+            )))
+            .await?;
         }
         Some(Command::Cloud(CloudCommand::Sessions { action })) => {
             commands::run_cloud_command(commands::CloudSubcommand::Sessions(
@@ -532,7 +537,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             } else {
                 None
             };
-            tui_launch::run_replay_command(
+            Box::pin(tui_launch::run_replay_command(
                 &session,
                 swarm,
                 export,
@@ -544,7 +549,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
                 rows,
                 fps,
                 centered_override,
-            )
+            ))
             .await?;
         }
         Some(Command::Model(subcmd)) => match subcmd {
