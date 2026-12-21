@@ -293,6 +293,9 @@ fn test_handle_remote_disconnect_retryable_pending_schedules_retry() {
 #[test]
 fn test_handle_server_event_compaction_shows_completion_message_in_remote_mode() {
     let mut app = create_test_app();
+    // Pin the window the percentages are measured against instead of inheriting
+    // DEFAULT_CONTEXT_LIMIT, which changes with the provider policy.
+    app.set_context_limit_and_sync_budget(200_000);
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _guard = rt.enter();
     let mut remote = crate::tui::backend::RemoteConnection::dummy();

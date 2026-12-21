@@ -29,9 +29,10 @@ impl App {
             super::super::handterm_native_scroll::HandtermNativeScrollClient::connect_from_env();
         let mut remote_state = remote::RemoteRunState::default();
 
-        // Let the git probe populate the header while the terminal answers
-        // OSC 11. EventStream checks for a ready reply before the first draw
-        // without waiting for it or discarding any queued keys or pastes.
+        // Let the git probe populate the header before the first draw so the
+        // initial frame already carries the branch, dirty counts, and commits.
+        // This fork has no startup OSC 11 buffering, so the event stream is
+        // created afterwards from a clean input state.
         super::super::helpers::prime_git_info(FIRST_FRAME_GIT_BUDGET);
         let mut event_stream = EventStream::new();
 
