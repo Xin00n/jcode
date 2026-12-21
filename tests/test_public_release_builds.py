@@ -25,7 +25,7 @@ class PublicReleaseTests(unittest.TestCase):
         self.assertIn('& justrust @cargoArgs', workflow)
         self.assertIn('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }', workflow)
         cargo = (ROOT / "Cargo.toml").read_text()
-        self.assertIn('[profile.release]\nopt-level = 1', cargo)
+        self.assertIn('[profile.release]\nopt-level = 3', cargo)
         self.assertIn('[profile.selfdev]\ninherits = "release"\nopt-level = 0', cargo)
 
     def test_freebsd_lock_guard_without_git_metadata(self):

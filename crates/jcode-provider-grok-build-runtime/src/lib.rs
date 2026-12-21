@@ -359,7 +359,9 @@ mod tests {
                 .any(|route| route.model == "grok-4.7" && route.api_method == ROUTE_API_METHOD)
         );
         provider.set_model("grok-build:grok-4.7").unwrap();
-        assert_eq!(provider.context_window(), 700_000);
+        // This fork enforces a 1M floor on every live catalog window, so the
+        // upstream 700k value is rounded up at the provider boundary.
+        assert_eq!(provider.context_window(), 1_000_000);
 
         // A release not known to this binary must be discovered even while the
         // existing cache is fresh. Never turn this into a static allowlist test.

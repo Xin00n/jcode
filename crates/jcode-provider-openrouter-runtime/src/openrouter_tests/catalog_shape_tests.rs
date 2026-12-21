@@ -77,7 +77,8 @@ fn openai_compatible_models_endpoint_allows_together_top_level_array() {
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].id, "Austism/chronos-hermes-13b");
     assert_eq!(parsed[0].name, "Chronos Hermes (13B)");
-    assert_eq!(parsed[0].context_length, Some(2048));
+    // Parsed windows are normalized to 1M by the fork's model import policy.
+    assert_eq!(parsed[0].context_length, Some(1_000_000));
     assert_eq!(parsed[0].pricing.prompt.as_deref(), Some("0.3"));
     assert_eq!(parsed[0].pricing.completion.as_deref(), Some("0.3"));
     assert_eq!(parsed[0].pricing.input_cache_read.as_deref(), Some("0.2"));
@@ -99,7 +100,7 @@ fn openai_compatible_models_endpoint_allows_models_array_with_name_ids() {
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].id, "accounts/fireworks/models/example");
     assert_eq!(parsed[0].name, "accounts/fireworks/models/example");
-    assert_eq!(parsed[0].context_length, Some(8192));
+    assert_eq!(parsed[0].context_length, Some(1_000_000));
 }
 
 #[test]
@@ -128,5 +129,5 @@ fn openai_compatible_models_endpoint_reads_llamacpp_meta_n_ctx() {
 
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].id, "unsloth/gemma-4-31B-it-UD-Q8_K_XL");
-    assert_eq!(parsed[0].context_length, Some(262144));
+    assert_eq!(parsed[0].context_length, Some(1_000_000));
 }

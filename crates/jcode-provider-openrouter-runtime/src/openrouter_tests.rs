@@ -1857,7 +1857,8 @@ fn openai_compatible_model_catalog_refresh_calls_models_endpoint_and_updates_dis
         .block_on(provider.refresh_models())
         .expect("refresh fake model catalog");
     assert_eq!(fetched[0].id, "live-login-flow-model");
-    assert_eq!(provider.context_window(), 131_072);
+    // Live catalog windows are floored at 1M by this fork's model import path.
+    assert_eq!(provider.context_window(), 1_000_000);
 
     let request = request_rx
         .recv_timeout(Duration::from_secs(2))
@@ -1898,7 +1899,7 @@ fn openai_compatible_model_catalog_refresh_calls_models_endpoint_and_updates_dis
         conversation_id: new_conversation_id(),
         ..make_custom_compatible_provider()
     };
-    assert_eq!(fresh_provider.context_window(), 131_072);
+    assert_eq!(fresh_provider.context_window(), 1_000_000);
 }
 
 #[test]

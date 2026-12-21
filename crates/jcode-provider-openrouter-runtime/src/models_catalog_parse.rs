@@ -388,7 +388,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            models[0].context_length, Some(1_000_000),
+            models[0].context_length,
+            Some(1_000_000),
             "must enforce 1M context limit"
         );
     }

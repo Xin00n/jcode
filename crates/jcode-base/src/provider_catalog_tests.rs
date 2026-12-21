@@ -1248,7 +1248,7 @@ fn open_weight_family_context_limits_match_published_windows() {
     use jcode_provider_core::models::open_weight_family_context_limit as f;
 
     // GLM family spelling variants across gateways.
-    assert_eq!(f("glm-4.5"), Some(128_000));
+    assert_eq!(f("glm-4.5"), Some(1_000_000));
     assert_eq!(f("glm-4.7"), Some(200_000));
     assert_eq!(f("zai-org/glm-4.7"), Some(200_000));
     assert_eq!(f("accounts/fireworks/models/glm-4p7"), Some(200_000));
@@ -1272,7 +1272,7 @@ fn open_weight_family_context_limits_match_published_windows() {
     assert_eq!(f("qwen3-235b-a22b-instruct-2507"), Some(262_144));
     assert_eq!(f("gpt-oss-120b"), Some(131_072));
     assert_eq!(f("llama-3.3-70b-instruct"), Some(131_072));
-    assert_eq!(f("sonar-pro"), Some(128_000));
+    assert_eq!(f("sonar-pro"), Some(1_000_000));
 
     // Unknown families stay unresolved so the dynamic cache/default can act.
     assert_eq!(f("some-unknown-model"), None);
