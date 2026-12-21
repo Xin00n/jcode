@@ -68,7 +68,7 @@ pub async fn run() -> Result<()> {
 }
 
 /// Run with arguments parsed by the caller's runtime bootstrap.
-pub async fn run_with_args(args: Args) -> Result<()> {
+pub(crate) async fn run_with_args(args: Args) -> Result<()> {
     // Data belongs to the executable, not to the application/TUI dependency
     // chain. Every entrypoint using this startup path gets version-matched docs.
     crate::register_bundled_docs();
