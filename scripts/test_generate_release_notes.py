@@ -13,6 +13,12 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("generate_release_notes.sh").resolve()
 
+# The generator prefers GITHUB_REPOSITORY over the origin remote. CI always
+# sets it to the repository under test, so expectations must follow it rather
+# than hardcoding one owner slug (the fork runs this same suite).
+def expected_repo() -> str:
+    return os.environ.get("GITHUB_REPOSITORY") or "1jehuang/jcode"
+
 
 class GenerateReleaseNotesTests(unittest.TestCase):
     def _init_repo(self, root: Path) -> None:
@@ -80,7 +86,7 @@ class GenerateReleaseNotesTests(unittest.TestCase):
             # Must compare against published v1.0.1, NOT unpublished draft v1.0.2,
             # and must include the commit from v1.0.2 in fallback commit grouping.
             self.assertIn(
-                "**Full changelog**: https://github.com/1jehuang/jcode/compare/v1.0.1...v1.0.3",
+                f"**Full changelog**: https://github.com/{expected_repo()}/compare/v1.0.1...v1.0.3",
                 output,
             )
             self.assertIn("preserve screenshot history", output)
@@ -109,7 +115,7 @@ class GenerateReleaseNotesTests(unittest.TestCase):
                 text=True,
             )
             self.assertIn(
-                "**Full changelog**: https://github.com/1jehuang/jcode/compare/v1.0.1...v1.0.3",
+                f"**Full changelog**: https://github.com/{expected_repo()}/compare/v1.0.1...v1.0.3",
                 output,
             )
 
@@ -125,7 +131,7 @@ class GenerateReleaseNotesTests(unittest.TestCase):
                 text=True,
             )
             self.assertIn(
-                "**Full changelog**: https://github.com/1jehuang/jcode/compare/v1.0.2...v1.0.3",
+                f"**Full changelog**: https://github.com/{expected_repo()}/compare/v1.0.2...v1.0.3",
                 output,
             )
 
