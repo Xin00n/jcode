@@ -107,7 +107,9 @@ fn context_window_prefers_remapped_model_catalog_limit() {
     *provider.fetched_catalog.write().unwrap() = vec![source];
     assert_eq!(provider.context_window(), 128_000);
     provider.set_model("unknown-test-model").unwrap();
-    assert_eq!(provider.context_window(), 200_000);
+    // An unrecognized model has no family fallback left, so it resolves through
+    // DEFAULT_CONTEXT_LIMIT, which this fork raised to 1M.
+    assert_eq!(provider.context_window(), 1_000_000);
 }
 
 #[test]
