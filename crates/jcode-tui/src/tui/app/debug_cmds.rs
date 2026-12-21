@@ -632,7 +632,8 @@ impl App {
             for y in 0..h {
                 let mut runs: Vec<serde_json::Value> = Vec::new();
                 let mut cur_text = String::new();
-                let mut cur_style: Option<(Option<[u8; 3]>, Option<[u8; 3]>, u8)> = None;
+                type CellStyleKey = (Option<[u8; 3]>, Option<[u8; 3]>, u8);
+                let mut cur_style: Option<CellStyleKey> = None;
                 for x in 0..w {
                     let cell = &buf[(x, y)];
                     let fg = color_to_rgb(cell.fg);

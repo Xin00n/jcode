@@ -151,11 +151,7 @@ pub fn get_asset_name() -> &'static str {
     {
         "jcode-linux-x86_64"
     }
-    #[cfg(all(
-        target_os = "linux",
-        target_arch = "aarch64",
-        not(target_env = "musl")
-    ))]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", not(target_env = "musl")))]
     {
         "jcode-linux-aarch64"
     }
@@ -177,11 +173,7 @@ pub fn get_asset_name() -> &'static str {
     }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
-        all(
-            target_os = "linux",
-            target_arch = "aarch64",
-            not(target_env = "musl")
-        ),
+        all(target_os = "linux", target_arch = "aarch64", not(target_env = "musl")),
         all(target_os = "macos", target_arch = "x86_64"),
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "windows", target_arch = "x86_64"),

@@ -279,10 +279,9 @@ impl App {
     ) {
         if picker.filter.is_empty() {
             let collapsed_login = picker.kind == crate::tui::PickerKind::Login
-                && picker
-                    .entries
-                    .iter()
-                    .any(|entry| matches!(entry.action, crate::tui::PickerAction::ExpandLoginProviders));
+                && picker.entries.iter().any(|entry| {
+                    matches!(entry.action, crate::tui::PickerAction::ExpandLoginProviders)
+                });
             if collapsed_login {
                 picker.filtered = picker
                     .entries

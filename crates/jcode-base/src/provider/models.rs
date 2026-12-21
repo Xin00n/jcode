@@ -718,7 +718,11 @@ mod catalog_ownership_tests {
         let api = resolver(model, "openai-api");
         let account = resolver(model, "openai-oauth@regression-new-account");
         CONTEXT_LIMIT_CACHE.write().unwrap().remove(model);
-        assert_eq!(legacy, Some(1_000_000), "reproduce the poisoned global cache");
+        assert_eq!(
+            legacy,
+            Some(1_000_000),
+            "reproduce the poisoned global cache"
+        );
         assert_eq!(api, Some(1_000_000));
         assert_eq!(account, Some(1_000_000));
     }

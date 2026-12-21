@@ -486,16 +486,16 @@ pub fn populate_context_limits_from_config_value(cfg: &crate::config::Config) {
             }
         }
     }
-    if !limits.is_empty() {
-        if let Ok(mut cache) = CONTEXT_LIMIT_CACHE.write() {
-            for (key, limit) in limits {
-                crate::logging::info(&format!(
-                    "Context limit cache (config): {} = {}k",
-                    key,
-                    limit / 1000
-                ));
-                cache.insert(key, limit);
-            }
+    if !limits.is_empty()
+        && let Ok(mut cache) = CONTEXT_LIMIT_CACHE.write()
+    {
+        for (key, limit) in limits {
+            crate::logging::info(&format!(
+                "Context limit cache (config): {} = {}k",
+                key,
+                limit / 1000
+            ));
+            cache.insert(key, limit);
         }
     }
 }
