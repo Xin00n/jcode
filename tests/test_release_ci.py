@@ -123,7 +123,7 @@ class ReleaseCITests(unittest.TestCase):
     def test_linux_security_cannot_be_skipped_after_advisory_failure(self):
         items = jobs()
         items[1].update(conclusion="failure", steps=[
-            dict(name="Enforce warning budget (Linux, macOS)", status="completed", conclusion="failure"),
+            dict(name="Enforce warning budget (Linux)", status="completed", conclusion="failure"),
             dict(name="Security preflight (Linux)", status="completed", conclusion="skipped"),
         ])
         with self.assertRaises(gate.Rejected):
@@ -322,7 +322,10 @@ class ReleaseCITests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("name: Quality Guardrails", workflow)
         self.assertIn("name: Build & Test (${{ matrix.os }})", workflow)
-        self.assertIn("os: [ubuntu-latest, macos-latest]", workflow)
+        # Hosted macOS runners are not available to this repository, so the
+        # build-and-test matrix is Linux-only (see the build.yml job list too).
+        self.assertIn("os: [ubuntu-latest]", workflow)
+        self.assertNotIn("macos-latest", workflow)
         self.assertIn("name: Build & Test (windows-latest)", workflow)
         self.assertIn("name: Windows ARM64 Release Configuration", workflow)
 

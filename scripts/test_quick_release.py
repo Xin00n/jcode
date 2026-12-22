@@ -17,7 +17,6 @@ TAG = "v1.2.3"
 MANDATORY_JOBS = (
     "Quality Guardrails",
     "Build & Test (ubuntu-latest)",
-    "Build & Test (macos-latest)",
     "Build & Test (windows-latest)",
     "Windows ARM64 Release Configuration",
 )
