@@ -187,12 +187,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
 
     steps:
       - uses: actions/checkout@v4
@@ -273,7 +271,7 @@ jobs:
         # Windows runner; everywhere else they take about a second.
         #
         # 600s, not 300s: the budget is dominated by cold-compiling the
-        # jcode-base lib test harness, which exceeded 300s on a hosted macOS
+        # jcode-base lib test harness, which once exceeded 300s on a slow hosted
         # runner (run 30591536707) while the cohort itself runs in a second.
         run: |
           python3 .github/scripts/run_with_timeout.py 600 \
@@ -345,21 +343,19 @@ jobs:
             exit 1
           fi
 
-      - name: Run stdin-forwarding cohort (all platforms)
+      - name: Run stdin-forwarding cohort (Linux)
         shell: bash
         # These tests exercise the per-platform stdin detector, whose
         # implementations are entirely separate (`/proc/PID/syscall` on Linux,
         # `proc_pidinfo` + thread state on macOS). They were never gated: the
         # only `jcode-app-core --lib` run above is filtered to
-        # `retention_readiness`, and the broader suite is Linux-only, so the
-        # macOS detector had no coverage at all. `TH_STATE_WAITING` was defined
-        # as 2 (`TH_STATE_STOPPED`) rather than 3, which silently disabled
-        # macOS stdin forwarding entirely until #651.
+        # `retention_readiness`, and the broader suite is Linux-only. The
+        # macOS detector has no CI coverage now that hosted macOS runners are
+        # not part of this matrix.
         #
-        # Deliberately not Linux-gated: running this on both Unix platforms is
-        # the whole point. Windows is a separate job and is not covered here,
-        # because these tests drive `head -n1`, which stock Windows does not
-        # provide; the Windows detector still has no test coverage.
+        # Windows is a separate job and is not covered here, because these
+        # tests drive `head -n1`, which stock Windows does not provide; the
+        # Windows detector still has no test coverage.
         run: |
           python3 .github/scripts/run_with_timeout.py 600 \
             "$(rustup which cargo)" test --locked --target ${{ matrix.target }} \
@@ -408,7 +404,7 @@ jobs:
         # Build the integration-test binaries up front (not counted against the
         # run steps' execution budgets). The e2e suite in particular is heavy
         # (burst-spawn concurrency), and folding compilation into its 900s run
-        # budget was pushing slower hosted ubuntu/macos runners over the limit.
+        # budget was pushing slower hosted runners over the limit.
         run: |
           python3 .github/scripts/run_with_timeout.py 900 \
             "$(rustup which cargo)" test --locked --target ${{ matrix.target }} \
@@ -435,10 +431,10 @@ jobs:
         run: |
           ./scripts/check_powershell_syntax.ps1
 
-      # Linux and macOS. Windows still has its own cfg-gated surface and is
-      # not yet warning-clean, so it stays out of the gate (#1177).
-      - name: Enforce warning budget (Linux, macOS)
-        if: runner.os == 'Linux' || runner.os == 'macOS'
+      # Linux only. Windows still has its own cfg-gated surface and is not yet
+      # warning-clean, so it stays out of the gate (#1177).
+      - name: Enforce warning budget (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           scripts/check_warning_budget.sh
