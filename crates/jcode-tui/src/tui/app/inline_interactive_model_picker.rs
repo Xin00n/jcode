@@ -1,6 +1,8 @@
 //! Interactive model picker setup.
 
 use super::*;
+#[path = "inline_interactive/fast_paint.rs"]
+mod fast_paint;
 
 impl App {
     pub(super) fn open_model_picker_inner(&mut self, preserve_input: bool) {
@@ -90,18 +92,37 @@ impl App {
         }
 
         if !self.is_remote && !crate::perf::tui_policy().simplified_model_picker {
-            let routes_started = std::time::Instant::now();
-            let routes = self.simplified_model_routes_for_picker(&current_model);
-            let routes_ms = routes_started.elapsed().as_millis();
-            self.open_model_picker_with_routes(
-                cache_signature.clone(),
-                picker_started,
-                routes,
-                routes_ms,
-                preserve_input,
-                false,
+            // Paint from a bounded preview first so `/model` never blocks the
+            // UI thread on a multi-thousand-model catalog. The full build runs
+            // off-thread below and replaces this preview when it lands.
+            let preview_started = std::time::Instant::now();
+            let preview_models = fast_paint::bounded_preview_display_models(
+                &current_model,
+                self.provider.available_models_display(),
             );
-            if self.inline_interactive_state.is_some() {
+            let routes = crate::provider::simplified_model_routes_for_picker(
+                self.provider.name(),
+                &current_model,
+                preview_models,
+            );
+            let route_count = routes.len();
+            let preview_entries = fast_paint::build_model_picker_preview(
+                self.is_remote,
+                &current_model,
+                &self.provider.display_name(),
+                self.current_route_api_method().as_deref(),
+                routes,
+            );
+            self.paint_model_picker_preview(preview_entries, preserve_input);
+            if std::env::var("JCODE_LOG_MODEL_PICKER_TIMING").is_ok() {
+                crate::logging::info(&format!(
+                    "[TIMING] model_picker_open: preview_paint={}ms, routes={}",
+                    preview_started.elapsed().as_millis(),
+                    route_count,
+                ));
+            }
+            let has_preview = self.inline_interactive_state.is_some();
+            if has_preview {
                 self.set_status_notice("Updating model routes…");
             } else {
                 self.open_loading_model_picker(&current_model);
