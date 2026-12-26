@@ -1032,6 +1032,8 @@ fn log_model_routes_summary(
 #[path = "catalog_remote_routes.rs"]
 mod remote;
 pub use remote::*;
+#[path = "catalog_remote_profile_index.rs"]
+mod remote_profile_index;
 #[cfg(test)]
 #[path = "catalog_routes_tests.rs"]
 mod tests;

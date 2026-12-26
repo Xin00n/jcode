@@ -4,6 +4,22 @@ pub fn remote_model_routes_fallback(
     remote_provider_name: Option<&str>,
     remote_available_entries: &[String],
 ) -> Vec<ModelRoute> {
+    // Resolve the configured OpenAI-compatible profiles once for this whole
+    // build. The per-model helpers below would otherwise resolve every profile
+    // and re-read its catalog for each model in the catalog.
+    let profile_index = super::remote_profile_index::profile_route_index();
+    remote_model_routes_fallback_with_index(
+        remote_provider_name,
+        remote_available_entries,
+        &profile_index,
+    )
+}
+
+fn remote_model_routes_fallback_with_index(
+    remote_provider_name: Option<&str>,
+    remote_available_entries: &[String],
+    profile_index: &super::remote_profile_index::ProfileRouteIndex,
+) -> Vec<ModelRoute> {
     if remote_provider_name.is_some_and(|name| {
         name.eq_ignore_ascii_case(crate::subscription_catalog::JCODE_PROVIDER_DISPLAY_NAME)
     }) {
@@ -54,7 +70,8 @@ pub fn remote_model_routes_fallback(
         }
 
         if model.contains('/')
-            && let Some(route) = remote_openai_compatible_route_for_model(model)
+            && let Some(route) =
+                remote_openai_compatible_route_for_model_indexed(profile_index, model)
         {
             routes.push(route);
             continue;
@@ -157,14 +174,18 @@ pub fn remote_model_routes_fallback(
             }
         }
 
-        if let Some(route) = remote_openai_compatible_route_for_model(model) {
+        if let Some(route) = remote_openai_compatible_route_for_model_indexed(profile_index, model)
+        {
             routes.push(route);
             added_any = true;
         }
 
         if !added_any
-            && let Some(route) =
-                remote_current_openai_compatible_route_for_model(remote_provider_name, model)
+            && let Some(route) = remote_current_openai_compatible_route_for_model_indexed(
+                profile_index,
+                remote_provider_name,
+                model,
+            )
         {
             routes.push(route);
             added_any = true;
@@ -261,32 +282,40 @@ pub fn remote_current_openai_compatible_route_for_model(
     remote_provider_name: Option<&str>,
     model: &str,
 ) -> Option<ModelRoute> {
+    let profile_index = super::remote_profile_index::profile_route_index();
+    remote_current_openai_compatible_route_for_model_indexed(
+        &profile_index,
+        remote_provider_name,
+        model,
+    )
+}
+
+fn remote_current_openai_compatible_route_for_model_indexed(
+    profile_index: &super::remote_profile_index::ProfileRouteIndex,
+    remote_provider_name: Option<&str>,
+    model: &str,
+) -> Option<ModelRoute> {
     if model.trim().is_empty() || (!model.contains('/') && provider_for_model(model).is_some()) {
         return None;
     }
 
     let provider_name = remote_provider_name?.trim();
-    let profile_id =
-        crate::provider_catalog::openai_compatible_profile_id_for_display_name(provider_name)?;
-    let profile = crate::provider_catalog::openai_compatible_profile_by_id(profile_id)?;
-    if !crate::provider_catalog::openai_compatible_profile_is_configured(profile) {
-        return None;
-    }
-    let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
-    if model.contains('/')
-        && !remote_openai_compatible_profile_models(&resolved, profile)
-            .iter()
-            .any(|candidate| candidate.0 == model)
-    {
+    let resolved = profile_index
+        .resolved_for_display_name(provider_name)
+        .filter(|profile| {
+            crate::provider_catalog::openai_compatible_profile_by_id(&profile.resolved.id)
+                .is_some_and(crate::provider_catalog::openai_compatible_profile_is_configured)
+        })?;
+    if model.contains('/') && !resolved.contains_model(model) {
         return None;
     }
 
     Some(ModelRoute {
         model: model.to_string(),
-        provider: resolved.display_name,
-        api_method: format!("openai-compatible:{}", resolved.id),
+        provider: resolved.resolved.display_name.clone(),
+        api_method: format!("openai-compatible:{}", resolved.resolved.id),
         available: true,
-        detail: resolved.api_base,
+        detail: resolved.resolved.api_base.clone(),
         usage: None,
         cheapness: None,
     })
@@ -299,41 +328,44 @@ pub fn remote_model_should_offer_copilot_route(model: &str) -> bool {
 }
 
 pub fn remote_openai_compatible_route_for_model(model: &str) -> Option<ModelRoute> {
-    for profile in crate::provider_catalog::openai_compatible_profiles()
-        .iter()
-        .copied()
-    {
-        if !crate::provider_catalog::openai_compatible_profile_is_configured(profile) {
-            continue;
-        }
-        let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
-        let Some(from_live_catalog) = remote_openai_compatible_profile_models(&resolved, profile)
-            .iter()
-            .find_map(|candidate| (candidate.0 == model).then_some(candidate.1))
-        else {
-            continue;
-        };
-        let detail = if from_live_catalog {
-            resolved.api_base.clone()
-        } else if resolved.api_base.trim().is_empty() {
-            "fallback: static provider model list".to_string()
-        } else {
-            format!(
-                "{}; fallback: static provider model list",
-                resolved.api_base
-            )
-        };
-        return Some(ModelRoute {
-            model: model.to_string(),
-            provider: resolved.display_name,
-            api_method: format!("openai-compatible:{}", resolved.id),
-            available: true,
-            detail,
-            usage: None,
-            cheapness: None,
-        });
-    }
-    named_provider_profile_route_for_model(model)
+    let profile_index = super::remote_profile_index::profile_route_index();
+    remote_openai_compatible_route_for_model_indexed(&profile_index, model)
+}
+
+/// Indexed form of [`remote_openai_compatible_route_for_model`].
+///
+/// Takes the resolved-profile index built once per catalog build so a route
+/// build for thousands of models does not resolve (and re-read the catalog
+/// for) every configured profile once per model.
+fn remote_openai_compatible_route_for_model_indexed(
+    profile_index: &super::remote_profile_index::ProfileRouteIndex,
+    model: &str,
+) -> Option<ModelRoute> {
+    let Some((profile, from_live_catalog)) = profile_index.lookup(model) else {
+        // Built-in profiles only. A user-declared `[providers.<name>]` profile
+        // from config.toml is still routed, as before (issue #694).
+        return named_provider_profile_route_for_model(model);
+    };
+    let resolved = &profile.resolved;
+    let detail = if from_live_catalog {
+        resolved.api_base.clone()
+    } else if resolved.api_base.trim().is_empty() {
+        "fallback: static provider model list".to_string()
+    } else {
+        format!(
+            "{}; fallback: static provider model list",
+            resolved.api_base
+        )
+    };
+    Some(ModelRoute {
+        model: model.to_string(),
+        provider: resolved.display_name.clone(),
+        api_method: format!("openai-compatible:{}", resolved.id),
+        available: true,
+        detail,
+        usage: None,
+        cheapness: None,
+    })
 }
 
 /// Route for `model` when it belongs to a user-defined `[providers.<name>]`
@@ -379,40 +411,6 @@ pub(super) fn named_provider_profile_route_for_model_in(
         });
     }
     None
-}
-
-pub(super) fn remote_openai_compatible_profile_models(
-    resolved: &crate::provider_catalog::ResolvedOpenAiCompatibleProfile,
-    profile: crate::provider_catalog::OpenAiCompatibleProfile,
-) -> Vec<(String, bool)> {
-    let mut models = Vec::new();
-    let mut push = |model: String, from_live_catalog: bool| {
-        let model = model.trim().to_string();
-        if !model.is_empty() && !models.iter().any(|(existing, _)| existing == &model) {
-            models.push((model, from_live_catalog));
-        }
-    };
-
-    if let Some(cache) =
-        jcode_provider_openrouter::load_disk_cache_entry_for_namespace(&resolved.id)
-    {
-        let source_matches = cache
-            .source_api_base
-            .as_deref()
-            .and_then(crate::provider_catalog::normalize_api_base)
-            == crate::provider_catalog::normalize_api_base(&resolved.api_base);
-        if source_matches {
-            for model in cache.models {
-                push(model.id, true);
-            }
-        }
-    }
-
-    for model in crate::provider_catalog::openai_compatible_profile_static_models(profile) {
-        push(model, false);
-    }
-
-    models
 }
 
 pub fn remote_model_is_server_copilot_only(model: &str) -> bool {

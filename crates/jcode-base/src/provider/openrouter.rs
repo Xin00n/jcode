@@ -21,8 +21,9 @@ use crate::provider_catalog::{
 pub use jcode_provider_openrouter::{
     EndpointInfo, ModelInfo, ModelPricing, ModelTimestampIndex, ProviderRouting,
     all_model_timestamps, load_endpoints_disk_cache_public, load_model_pricing_disk_cache_public,
-    load_model_timestamp_index, model_created_timestamp, model_created_timestamp_from_index,
-    parse_model_spec, save_endpoints_disk_cache,
+    load_model_pricing_for_namespace, load_model_timestamp_index, model_created_timestamp,
+    model_created_timestamp_from_index, namespace_catalog_index, namespace_catalog_lists_model,
+    namespace_catalog_model_count, parse_model_spec, save_endpoints_disk_cache,
 };
 
 /// Whether the standard OpenRouter public catalog (disk cache) lists a model.
@@ -32,12 +33,11 @@ pub use jcode_provider_openrouter::{
 /// does not serve (e.g. `openai/gpt-5.3-codex-spark`, a ChatGPT-subscription
 /// exclusive), letting the model picker skip fabricated OpenRouter fallback
 /// routes that would 400 with "not a valid model ID" at request time.
+///
+/// Backed by the cached catalog index, so this is a hash lookup rather than a
+/// full-catalog scan: the picker asks it once per model.
 pub fn standard_catalog_lists_model(model_id: &str) -> Option<bool> {
-    let cache = jcode_provider_openrouter::load_disk_cache_entry_for_namespace("openrouter")?;
-    if cache.models.is_empty() {
-        return None;
-    }
-    Some(cache.models.iter().any(|model| model.id == model_id))
+    jcode_provider_openrouter::standard_catalog_lists_model(model_id)
 }
 
 /// Schedule a background catalog refresh for a direct OpenAI-compatible

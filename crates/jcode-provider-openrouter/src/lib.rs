@@ -1,6 +1,11 @@
 pub mod request;
 pub mod stream;
 
+#[path = "catalog_index.rs"]
+mod catalog_index;
+
+pub use catalog_index::CatalogIndex;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -422,17 +427,54 @@ pub fn load_disk_cache() -> Option<Vec<ModelInfo>> {
 }
 
 pub fn load_model_pricing_disk_cache_public(model_id: &str) -> Option<ModelPricing> {
-    load_disk_cache()?
-        .into_iter()
-        .find(|model| model.id == model_id)
-        .map(|model| model.pricing)
+    catalog_index::default_catalog_index()?
+        .pricing(model_id)
+        .cloned()
+}
+
+/// Pricing for `model_id` from a named catalog cache namespace.
+pub fn load_model_pricing_for_namespace(namespace: &str, model_id: &str) -> Option<ModelPricing> {
+    catalog_index::namespace_catalog_index(namespace)?
+        .pricing(model_id)
+        .cloned()
+}
+
+/// Whether a namespace's catalog cache lists `model_id`.
+///
+/// `None` means there is no fresh catalog cache (unknown), so callers can stay
+/// optimistic; `Some(false)` is a definitive "not served here".
+pub fn namespace_catalog_lists_model(namespace: &str, model_id: &str) -> Option<bool> {
+    catalog_index::namespace_catalog_index(namespace)?.contains(model_id)
+}
+
+/// Whether the standard catalog cache lists `model_id`. See
+/// [`namespace_catalog_lists_model`] for the `None` contract.
+pub fn standard_catalog_lists_model(model_id: &str) -> Option<bool> {
+    catalog_index::default_catalog_index()?.contains(model_id)
+}
+
+/// Created-at timestamp for `model_id` from the standard catalog cache.
+pub fn catalog_model_created_timestamp(model_id: &str) -> Option<u64> {
+    catalog_index::default_catalog_index()?.timestamp(model_id)
+}
+
+/// Number of models in a namespace's fresh catalog cache.
+pub fn namespace_catalog_model_count(namespace: &str) -> Option<usize> {
+    catalog_index::namespace_catalog_index(namespace).map(|index| index.models.len())
+}
+
+/// The cached catalog index for a namespace, when a fresh cache exists.
+///
+/// Callers that need several lookups (pricing, membership, timestamps) should
+/// take this once instead of calling the single-value helpers in a loop.
+pub fn namespace_catalog_index(namespace: &str) -> Option<std::sync::Arc<CatalogIndex>> {
+    catalog_index::namespace_catalog_index(namespace)
 }
 
 pub type ModelTimestampIndex = HashMap<String, u64>;
 
 pub fn model_created_timestamp(model_id: &str) -> Option<u64> {
-    let timestamps = load_model_timestamp_index();
-    model_created_timestamp_from_index(model_id, &timestamps)
+    catalog_index::default_catalog_index()?.timestamp(model_id)
 }
 
 pub fn model_created_timestamp_from_index(
@@ -474,15 +516,20 @@ fn openrouter_id_candidates(model: &str) -> Vec<String> {
 }
 
 pub fn load_model_timestamp_index() -> ModelTimestampIndex {
-    all_model_timestamps().into_iter().collect()
+    catalog_index::default_catalog_index()
+        .map(|index| index.timestamps().clone())
+        .unwrap_or_default()
 }
 
 pub fn all_model_timestamps() -> Vec<(String, u64)> {
-    load_disk_cache_entry()
-        .into_iter()
-        .flat_map(|cache| cache.models)
-        .filter_map(|m| normalize_model_created_timestamp(m.created).map(|t| (m.id, t)))
-        .collect()
+    match catalog_index::default_catalog_index() {
+        Some(index) => index
+            .timestamps()
+            .iter()
+            .map(|(model, created)| (model.clone(), *created))
+            .collect(),
+        None => Vec::new(),
+    }
 }
 
 fn normalize_model_created_timestamp(created: Option<u64>) -> Option<u64> {
