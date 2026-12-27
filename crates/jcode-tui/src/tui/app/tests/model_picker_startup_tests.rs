@@ -140,3 +140,66 @@ fn test_large_remote_model_picker_builds_off_ui_thread_then_caches() {
             .is_some_and(|p| p.entries.len() >= 600)
     );
 }
+
+#[test]
+fn test_local_models_updated_bus_event_rebuilds_open_model_picker() {
+    // A picker opened before the background catalog refresh landed shows
+    // fallback rows. The ModelsUpdated event must rebuild it in place rather
+    // than leaving the stale entries until the user reopens it.
+    with_temp_jcode_home(|| {
+        let model = "gpt-5.5";
+        let mut app = create_test_app();
+        app.is_remote = true;
+        app.remote_provider_name = Some("OpenAI".to_string());
+        app.remote_provider_model = Some(model.to_string());
+        app.remote_available_entries = vec![model.to_string()];
+        app.remote_model_options = vec![crate::provider::ModelRoute {
+            model: model.to_string(),
+            provider: "OpenAI".to_string(),
+            api_method: "remote-catalog".to_string(),
+            available: true,
+            detail: "refreshing route details…".to_string(),
+            usage: None,
+            cheapness: None,
+        }];
+
+        app.open_model_picker();
+        assert!(app.inline_interactive_state.is_some());
+
+        app.remote_model_options = vec![crate::provider::ModelRoute {
+            model: model.to_string(),
+            provider: "OpenAI".to_string(),
+            api_method: "openai-api".to_string(),
+            available: true,
+            detail: String::new(),
+            usage: None,
+            cheapness: None,
+        }];
+        crate::tui::app::local::handle_bus_event(
+            &mut app,
+            Ok(crate::bus::BusEvent::ModelsUpdated),
+        );
+
+        let picker = app
+            .inline_interactive_state
+            .as_ref()
+            .expect("picker should still be open after ModelsUpdated");
+        assert!(
+            picker
+                .entries
+                .iter()
+                .all(|entry| entry
+                    .options
+                    .iter()
+                    .all(|route| route.api_method != "remote-catalog")),
+            "rebuilt picker should not keep placeholder rows"
+        );
+        assert!(
+            picker.entries.iter().any(|entry| entry
+                .options
+                .iter()
+                .any(|route| route.api_method == "openai-api")),
+            "rebuilt picker should expose the real route"
+        );
+    });
+}

@@ -263,6 +263,11 @@ pub(super) fn handle_bus_event(
         Ok(BusEvent::ModelsUpdated) => {
             app.invalidate_model_picker_cache();
             app.maybe_apply_event_driven_onboarding_model();
+            // A picker opened before the background catalog refresh landed is
+            // showing fallback rows. Rebuild it in place now that real routes
+            // exist, mirroring the remote catalog handler, so `/model` does not
+            // stay stale until the user runs /refresh-model-list or reopens it.
+            app.refresh_open_model_picker_after_catalog_update();
             true
         }
         Ok(BusEvent::ModelUsageUpdated(_)) => {
