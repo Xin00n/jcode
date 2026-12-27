@@ -49,7 +49,7 @@ static DISK_SEED_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 
 /// Test-only reset so a fixture can exercise the cold-start seed path after
 /// another test in the same binary already consumed it.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn reset_disk_seed_loaded_for_tests() {
     DISK_SEED_LOADED.store(false, std::sync::atomic::Ordering::Relaxed);
 }

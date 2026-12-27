@@ -55,15 +55,21 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn seed_timestamp_for_tests() -> u64 {
     now_unix_secs()
 }
 
 fn seed_path() -> Option<PathBuf> {
-    crate::storage::app_config_dir()
-        .ok()
-        .map(|dir| dir.join(ROUTE_CATALOG_SEED_FILE))
+    match crate::storage::app_config_dir() {
+        Ok(dir) => Some(dir.join(ROUTE_CATALOG_SEED_FILE)),
+        Err(error) => {
+            crate::logging::warn(&format!(
+                "Cannot resolve route catalog seed directory: {error}"
+            ));
+            None
+        }
+    }
 }
 
 /// Cheap content fingerprint so repeated builds that produce the same catalog
@@ -152,7 +158,10 @@ pub(in crate::provider) fn save_seed_async(
 /// generations so the memo can serve it like any other entry.
 pub(in crate::provider) fn load_seed(seed_key: &str, scope_key: &str) -> Option<RoutesMemoEntry> {
     let path = seed_path()?;
-    let metadata = std::fs::metadata(&path).ok()?;
+    let metadata = match std::fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(_) => return None,
+    };
     if metadata.len() > ROUTE_CATALOG_SEED_MAX_BYTES {
         crate::logging::warn(&format!(
             "Ignoring oversized route catalog seed {}",
@@ -160,7 +169,16 @@ pub(in crate::provider) fn load_seed(seed_key: &str, scope_key: &str) -> Option<
         ));
         return None;
     }
-    let stored: PersistedRouteCatalogSeed = crate::storage::read_json(&path).ok()?;
+    let stored: PersistedRouteCatalogSeed = match crate::storage::read_json(&path) {
+        Ok(stored) => stored,
+        Err(error) => {
+            crate::logging::warn(&format!(
+                "Ignoring unreadable route catalog seed {}: {error}",
+                path.display()
+            ));
+            return None;
+        }
+    };
     if stored.version != ROUTE_CATALOG_SEED_VERSION || stored.seed_key != seed_key {
         return None;
     }
