@@ -1,5 +1,4 @@
 mod catalog_discovery;
-mod catalog_disk_cache;
 use super::*;
 mod catalog_memo;
 mod saved_account_selection;
