@@ -116,9 +116,13 @@ impl Projection {
                         .streaming_started
                         .map(|s| now.saturating_duration_since(s))
                         .unwrap_or(Duration::ZERO);
-                self.value.output_tps_milli = (elapsed.as_secs_f64() > 0.1
-                    && self.total_output > 0)
-                    .then(|| (self.total_output as f64 * 1000.0 / elapsed.as_secs_f64()) as u64);
+                self.value.output_tps_milli = if elapsed.as_secs_f64() > 0.1
+                    && self.total_output > 0
+                {
+                    Some((self.total_output as f64 * 1000.0 / elapsed.as_secs_f64()) as u64)
+                } else {
+                    None
+                };
             }
             ServerEvent::ToolCall { name, input, .. } => {
                 self.value.tool_name = Some(name.clone());
