@@ -151,8 +151,9 @@ fn credential_fingerprint() -> u64 {
     hasher.finish()
 }
 
-static PROFILE_ROUTE_INDEX: LazyLock<Mutex<Option<(IndexKey, Arc<ProfileRouteIndex>)>>> =
-    LazyLock::new(|| Mutex::new(None));
+type ProfileIndexMemo = Option<(IndexKey, Arc<ProfileRouteIndex>)>;
+
+static PROFILE_ROUTE_INDEX: LazyLock<Mutex<ProfileIndexMemo>> = LazyLock::new(|| Mutex::new(None));
 
 fn current_key() -> IndexKey {
     IndexKey {
