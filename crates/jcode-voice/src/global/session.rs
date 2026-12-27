@@ -53,7 +53,7 @@ async fn check_session() -> zbus::Result<bool> {
         "org.freedesktop.login1.Manager",
     )
     .await?;
-    let path: zbus::Result<zbus::zvariant::OwnedObjectPath> = manager
+    let path: zbus::Result<zbus::OwnedObjectPath> = manager
         .call("GetSessionByPID", &(std::process::id(),))
         .await;
     let path = match path {
@@ -69,13 +69,13 @@ async fn check_session() -> zbus::Result<bool> {
         }
     };
     let session: zbus::Proxy<'_> = zbus::proxy::Builder::new(&connection)
-        .destination("org.freedesktop.login1")?
-        .path(path)?
-        .interface("org.freedesktop.login1.Session")?
+        .destination("org.freedesktop.login1")
+        .path(path)
+        .interface("org.freedesktop.login1.Session")
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
-    let (uid, _): (u32, zbus::zvariant::OwnedObjectPath) = session.get_property("User").await?;
+    let (uid, _): (u32, zbus::OwnedObjectPath) = session.get_property("User").await?;
     // SAFETY: geteuid has no preconditions.
     if uid != unsafe { libc::geteuid() } {
         return Ok(false);

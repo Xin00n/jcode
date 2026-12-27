@@ -37,7 +37,7 @@ cpal = { version = "0.15", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # logind session check for background microphone use.
-zbus = { version = "5.19", optional = true }
+zbus = { version = "6.9", optional = true }
 async-io = { version = "2.6", optional = true }
 
 [features]
