@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "catalog_disk_cache.rs"]
+pub(super) mod catalog_disk_cache;
+
 /// Memoized route catalog with the inputs that decide its freshness: build
 /// time (short TTL), the auth generation at build time (bumped by
 /// `AuthStatus::invalidate_cache()` on login/logout/credential edits), and the
@@ -38,6 +41,18 @@ static GLOBAL_ROUTES_MEMO: LazyLock<Mutex<HashMap<String, Arc<RoutesMemoEntry>>>
 /// build makes followers block (sleep, not spin) until the leader publishes
 /// its result, which they then serve from the shared memo.
 static GLOBAL_ROUTES_BUILD_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether the on-disk catalog seed has already been consulted in this process.
+/// Only the first cold lookup reads it; after that the memo owns the catalog and
+/// a persisted seed can never shadow a fresh live build.
+static DISK_SEED_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Test-only reset so a fixture can exercise the cold-start seed path after
+/// another test in the same binary already consumed it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn reset_disk_seed_loaded_for_tests() {
+    DISK_SEED_LOADED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Bumped whenever provider catalogs change out-of-band (prefetch completion,
 /// forced catalog refresh, auth changes). Invalidates every shared memo entry.
@@ -101,6 +116,40 @@ impl MultiProvider {
     }
 
     fn routes_memo_key_with_scope(&self, catalog_scope: Option<u64>) -> String {
+        static CATALOG_CLOCK: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+        let stable = self.routes_memo_stable_key_parts();
+        format!(
+            "{:?}",
+            (
+                (
+                    catalog_scope,
+                    CATALOG_CLOCK.elapsed().as_secs() / 60,
+                    match crate::storage::jcode_dir() {
+                        Ok(path) => Some(path.into_os_string().into_encoded_bytes()),
+                        Err(error) => {
+                            crate::logging::warn(&format!(
+                                "Cannot resolve route memo storage scope: {error}"
+                            ));
+                            None
+                        }
+                    },
+                    std::env::var_os("JCODE_HOME").map(|value| value.into_encoded_bytes()),
+                    crate::config::config_reload_generation(),
+                ),
+                stable,
+            )
+        )
+    }
+
+    /// Route-catalog inputs that stay identical across processes: everything in
+    /// the memo key except the per-process scope and the minute bucket. Used to
+    /// key the on-disk catalog seed, which is written by one process and served
+    /// to the next cold start.
+    pub(super) fn routes_seed_key(&self) -> String {
+        format!("v1:{:?}", self.routes_memo_stable_key_parts())
+    }
+
+    fn routes_memo_stable_key_parts(&self) -> String {
         let active = self.active_provider();
         let credential_mode = self.credential_mode();
         let profile = self
@@ -132,25 +181,9 @@ impl MultiProvider {
         .map(|(tag, _)| *tag)
         .collect::<Vec<_>>()
         .join(",");
-        static CATALOG_CLOCK: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
         format!(
             "{:?}",
             (
-                (
-                    catalog_scope,
-                    CATALOG_CLOCK.elapsed().as_secs() / 60,
-                    match crate::storage::jcode_dir() {
-                        Ok(path) => Some(path.into_os_string().into_encoded_bytes()),
-                        Err(error) => {
-                            crate::logging::warn(&format!(
-                                "Cannot resolve route memo storage scope: {error}"
-                            ));
-                            None
-                        }
-                    },
-                    std::env::var_os("JCODE_HOME").map(|value| value.into_encoded_bytes()),
-                    crate::config::config_reload_generation(),
-                ),
                 Self::provider_key(active),
                 self.model(),
                 format!("{credential_mode:?}"),
@@ -236,6 +269,22 @@ impl MultiProvider {
                 return entry;
             }
 
+            // Cold-start seed: a previous process persisted its last live
+            // catalog. Serving it avoids re-walking every provider family on
+            // the first `/model` after launch. It carries the current
+            // generations, so any login/logout/refresh bump still invalidates
+            // it, and the first live build replaces it.
+            if !DISK_SEED_LOADED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && let Some(seeded) =
+                    catalog_disk_cache::load_seed(&self.routes_seed_key(), &shared_key)
+            {
+                let seeded = Arc::new(seeded);
+                if let Ok(mut memo) = self.routes_memo.lock() {
+                    *memo = Some(seeded.clone());
+                }
+                return seeded;
+            }
+
             // Single-flight: serialize builds so a connect burst produces one
             // build and N-1 memo hits instead of N parallel builds.
             let _build_guard = GLOBAL_ROUTES_BUILD_LOCK
@@ -268,6 +317,7 @@ impl MultiProvider {
                 listable_models: listable_model_names_from_routes(&routes),
                 routes,
             });
+            catalog_disk_cache::save_seed_async(&self.routes_seed_key(), &entry);
             if let Ok(mut memo) = self.routes_memo.lock() {
                 *memo = Some(entry.clone());
             }
