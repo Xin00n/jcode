@@ -516,9 +516,10 @@ fn openrouter_id_candidates(model: &str) -> Vec<String> {
 }
 
 pub fn load_model_timestamp_index() -> ModelTimestampIndex {
-    catalog_index::default_catalog_index()
-        .map(|index| index.timestamps().clone())
-        .unwrap_or_default()
+    match catalog_index::default_catalog_index() {
+        Some(index) => index.timestamps().clone(),
+        None => ModelTimestampIndex::new(),
+    }
 }
 
 pub fn all_model_timestamps() -> Vec<(String, u64)> {

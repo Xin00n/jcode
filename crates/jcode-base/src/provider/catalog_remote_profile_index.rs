@@ -7,10 +7,11 @@
 //! single largest cost in the remote fallback path.
 //!
 //! Both inputs change rarely: profile definitions come from config (bumped by
-//! `config_reload_generation`) and their model catalogs come from the on-disk
-//! caches (whose mtimes already key the catalog index). So resolve once, build a
-//! model -> route-source map per profile, and keep it until either generation
-//! moves.
+//! `config_reload_generation`), their credentials live in env/config files
+//! (bumped by the auth generation), and their model catalogs come from the
+//! on-disk caches (whose mtimes key the catalog index). So resolve once, build
+//! a model -> route-source map per profile, and keep it until one of those
+//! generations moves.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -121,12 +122,33 @@ fn profile_model_map(
     models
 }
 
-/// Memo key: profile definitions and the catalogs they read both have to be
-/// unchanged for a cached index to stay valid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Memo key: profile definitions, the credentials that decide which profiles
+/// are configured, and the catalogs they read all have to be unchanged for a
+/// cached index to stay valid.
+///
+/// The credential fingerprint matters most: tests and `/login` both set API-key
+/// env vars and then expect the new profile to appear immediately. Without it
+/// the memo would keep answering from the pre-credential profile set.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct IndexKey {
     config_generation: u64,
     catalog_generation: u64,
+    credential_fingerprint: u64,
+}
+
+/// Fingerprint of the env/config values that decide whether a profile is
+/// configured: each profile's API-key env var plus the shared local-enabled
+/// and named-profile selectors. Cheap: a handful of env lookups, no file I/O.
+fn credential_fingerprint() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for profile in crate::provider_catalog::openai_compatible_profiles() {
+        std::env::var_os(profile.api_key_env).hash(&mut hasher);
+    }
+    std::env::var_os(crate::provider_catalog::OPENAI_COMPAT_LOCAL_ENABLED_ENV).hash(&mut hasher);
+    std::env::var_os("JCODE_NAMED_PROVIDER_PROFILE").hash(&mut hasher);
+    std::env::var_os("JCODE_OPENROUTER_ALLOW_NO_AUTH").hash(&mut hasher);
+    hasher.finish()
 }
 
 static PROFILE_ROUTE_INDEX: LazyLock<Mutex<Option<(IndexKey, Arc<ProfileRouteIndex>)>>> =
@@ -136,6 +158,7 @@ fn current_key() -> IndexKey {
     IndexKey {
         config_generation: crate::config::config_reload_generation(),
         catalog_generation: crate::provider::catalog_memo::catalog_generation(),
+        credential_fingerprint: credential_fingerprint(),
     }
 }
 

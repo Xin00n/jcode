@@ -1,4 +1,8 @@
 #![no_std]
+// In-tree fork of an upstream crate. This toolchain's clippy flags the upstream
+// `#[deprecated = "..."]` attributes (missing `since`), which is upstream's call
+// to fix, not a reason to diverge the fork's code.
+#![allow(clippy::deprecated_attributes_without_since)]
 // show the feature flags in the generated documentation
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(

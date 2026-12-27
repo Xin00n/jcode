@@ -37,7 +37,7 @@ pub use jcode_provider_openrouter::{
 /// Backed by the cached catalog index, so this is a hash lookup rather than a
 /// full-catalog scan: the picker asks it once per model.
 pub fn standard_catalog_lists_model(model_id: &str) -> Option<bool> {
-    jcode_provider_openrouter::standard_catalog_lists_model(model_id)
+    jcode_provider_openrouter::namespace_catalog_lists_model("openrouter", model_id)
 }
 
 /// Schedule a background catalog refresh for a direct OpenAI-compatible

@@ -218,7 +218,14 @@ async fn run_on_thread(
     });
 
     let result = tokio::select! {
-        result = script => result,
+        result = script => match result {
+            Ok(result) => result,
+            // rquickjs 0.15 surfaces a failed queued job as a runtime-owned
+            // token rather than an error string. The JavaScript-level failure
+            // paths above already format their message; this is the fallback
+            // for a job that died outside them.
+            Err(err) => Err(format!("queued job failed: {err}")),
+        },
         _ = tokio::time::sleep(timeout) => Err(format!("timed out after {}s", timeout.as_secs())),
         _ = cancelled => Err("cancelled".to_string()),
     };
