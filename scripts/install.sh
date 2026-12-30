@@ -187,6 +187,7 @@ case "$OS" in
     case "$ARCH" in
       x86_64)  ARTIFACT="jcode-linux-x86_64" ;;
       aarch64|arm64) ARTIFACT="jcode-linux-aarch64" ;;
+      armv7l|armv7*) ARTIFACT="jcode-linux-armv7" ;;
       *)       err "Unsupported Linux architecture: $ARCH" ;;
     esac
     ;;

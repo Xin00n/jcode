@@ -39,6 +39,10 @@ jobs:
             arch: x86_64
             target: x86_64-unknown-linux-musl
             artifact: jcode-linux-x86_64-musl
+          - os: ubuntu-latest
+            arch: armv7
+            target: armv7-unknown-linux-gnueabihf
+            artifact: jcode-linux-armv7
           - os: windows-latest
             arch: x86_64
             target: x86_64-pc-windows-msvc
@@ -62,12 +66,19 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install musl cross toolchain
+      - name: Install Linux cross toolchains
         if: ${{ matrix.target && runner.os == 'Linux' }}
         shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools musl-dev
+          packages=(build-essential cmake pkg-config)
+          if [[ "${{ matrix.target }}" == *musl* ]]; then
+            packages+=(musl-tools musl-dev)
+          fi
+          if [[ "${{ matrix.target }}" == armv7-* ]]; then
+            packages+=(gcc-arm-linux-gnueabihf libc6-dev-armhf-cross)
+          fi
+          sudo apt-get install -y -qq "${packages[@]}"
 
       - name: Set up Rust cache
         uses: Swatinem/rust-cache@v2
@@ -78,7 +89,16 @@ jobs:
       - name: Build release binary
         shell: bash
         run: |
-          if [[ "${{ matrix.target }}" == *musl* ]]; then
+          if [[ "${{ matrix.target }}" == armv7-* ]]; then
+            # ARMv7 32-bit hard-float cross build. No system libssl exists for
+            # the target sysroot, so vendor OpenSSL from the locked openssl-src.
+            export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc
+            export CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++
+            export AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar
+            export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+            cargo build --release -j 4 --features linux-compat-vendored-openssl \
+              --target ${{ matrix.target }}
+          elif [[ "${{ matrix.target }}" == *musl* ]]; then
             export CC_aarch64_unknown_linux_musl=musl-gcc
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
             if [ "${{ matrix.arch }}" = x86_64 ]; then
@@ -115,6 +135,11 @@ jobs:
           elif [[ "${{ matrix.target }}" == *musl* ]]; then
             file "$bin"
             file "$bin" | grep -qi '${{ matrix.arch }}'
+          elif [[ "${{ matrix.target }}" == armv7-* ]]; then
+            # Cross-compiled ARMv7 cannot execute on the x86_64 runner.
+            file "$bin"
+            file "$bin" | grep -q 'ELF 32-bit LSB'
+            file "$bin" | grep -qi 'ARM'
           else
             "$bin" --version
           fi
@@ -185,5 +210,5 @@ jobs:
             echo "Creating release $TAG_NAME..."
             gh release create "$TAG_NAME" release-assets/* \
               --title "jcode $TAG_NAME" \
-              --notes "Multi-platform automated binary release for Linux (x86_64, aarch64, musl) and Windows (x86_64, aarch64)."
+              --notes "Multi-platform automated binary release for Linux (x86_64, aarch64, armv7, musl) and Windows (x86_64, aarch64)."
           fi

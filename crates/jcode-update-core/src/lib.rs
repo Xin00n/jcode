@@ -155,6 +155,11 @@ pub fn get_asset_name() -> &'static str {
     {
         "jcode-linux-aarch64"
     }
+    #[cfg(all(target_os = "linux", target_arch = "arm"))]
+    {
+        // ARMv7 32-bit hard-float release asset (cross-built).
+        "jcode-linux-armv7"
+    }
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     {
         "jcode-macos-x86_64"
@@ -174,6 +179,7 @@ pub fn get_asset_name() -> &'static str {
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "aarch64", not(target_env = "musl")),
+        all(target_os = "linux", target_arch = "arm"),
         all(target_os = "macos", target_arch = "x86_64"),
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "windows", target_arch = "x86_64"),
