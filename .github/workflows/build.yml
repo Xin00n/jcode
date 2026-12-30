@@ -76,7 +76,7 @@ jobs:
             packages+=(musl-tools musl-dev)
           fi
           if [[ "${{ matrix.target }}" == armv7-* ]]; then
-            packages+=(gcc-arm-linux-gnueabihf libc6-dev-armhf-cross)
+            packages+=(binutils-arm-linux-gnueabihf)
           fi
           sudo apt-get install -y -qq "${packages[@]}"
 
@@ -86,18 +86,29 @@ jobs:
           key: ${{ matrix.os }}-${{ matrix.target || matrix.arch }}
           cache-all-crates: "true"
 
+      - name: Install zig cross linker (glibc 2.17 baseline)
+        if: ${{ matrix.target == 'armv7-unknown-linux-gnueabihf' }}
+        shell: bash
+        run: |
+          # The distro armhf cross libc tracks the runner's glibc (2.43 on
+          # ubuntu-latest), so a gcc-linked binary refuses to start on older
+          # boards. Zig supplies a glibc 2.17 sysroot for both C and Rust
+          # linking; cargo-zigbuild wires it into rustc and the cc crate.
+          python3 -m pip install --user --disable-pip-version-check \
+            --break-system-packages cargo-zigbuild==0.25.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/cargo-zigbuild" --version
+
       - name: Build release binary
         shell: bash
         run: |
           if [[ "${{ matrix.target }}" == armv7-* ]]; then
-            # ARMv7 32-bit hard-float cross build. No system libssl exists for
-            # the target sysroot, so vendor OpenSSL from the locked openssl-src.
-            export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc
-            export CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++
-            export AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar
-            export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
-            cargo build --release -j 4 --features linux-compat-vendored-openssl \
-              --target ${{ matrix.target }}
+            # ARMv7 32-bit hard-float cross build against the 2.17 glibc
+            # baseline. No system libssl exists for the target, so vendor
+            # OpenSSL from the locked openssl-src.
+            cargo zigbuild --locked --release -j 4 \
+              --target armv7-unknown-linux-gnueabihf.2.17 \
+              --features linux-compat-vendored-openssl
           elif [[ "${{ matrix.target }}" == *musl* ]]; then
             export CC_aarch64_unknown_linux_musl=musl-gcc
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
@@ -140,6 +151,12 @@ jobs:
             file "$bin"
             file "$bin" | grep -q 'ELF 32-bit LSB'
             file "$bin" | grep -qi 'ARM'
+            readelf -lW "$bin" | grep -q 'Requesting program interpreter: /lib/ld-linux-armhf.so.3'
+            # Refuse an artifact that picked up the runner's glibc again.
+            max_glibc=$(readelf -VW "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -1)
+            echo "max GLIBC requirement: $max_glibc"
+            python3 -c 'import sys; top = tuple(int(part) for part in sys.argv[1].split(".")); sys.exit(0 if top <= (2, 17) else 1)' "$max_glibc" \
+              || { echo "error: glibc baseline exceeded: $max_glibc > 2.17" >&2; exit 1; }
           else
             "$bin" --version
           fi
